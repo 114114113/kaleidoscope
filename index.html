@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>互動式向量萬花筒</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      background-color: #090a0f;
+      color: #e2e8f0;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    svg {
+      width: 90vmin;
+      height: 90vmin;
+      max-width: 700px;
+      max-height: 700px;
+      border-radius: 50%;
+      box-shadow: 0 0 60px rgba(99, 102, 241, 0.25), inset 0 0 40px rgba(0, 0, 0, 0.8);
+      background: radial-gradient(circle, #16192b 0%, #090a0f 100%);
+      cursor: crosshair;
+    }
+    .controls {
+      position: fixed;
+      bottom: 24px;
+      display: flex;
+      gap: 20px;
+      background: rgba(22, 25, 43, 0.85);
+      backdrop-filter: blur(8px);
+      padding: 12px 24px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 14px;
+      align-items: center;
+    }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    input[type="range"] {
+      accent-color: #818cf8;
+      cursor: pointer;
+    }
+    button {
+      background: #4f46e5;
+      color: white;
+      border: none;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-weight: 500;
+      transition: background 0.2s;
+    }
+    button:hover {
+      background: #6366f1;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- SVG 畫布，viewBox 設為 -500 到 500，讓 (0,0) 剛好在正中心 -->
+  <svg id="kaleidoscope" viewBox="-500 -500 1000 1000">
+    <defs>
+      <!-- 定義一個單一「扇形」中的向量圖形群組 -->
+      <g id="base-slice"></g>
+      <!-- 圓形遮罩，讓萬花筒邊緣保持完美的圓形 -->
+      <clipPath id="circle-clip">
+        <circle cx="0" cy="0" r="480" />
+      </clipPath>
+    </defs>
+
+    <!-- 放置所有鏡像複製體的容器 -->
+    <g id="mirror-container" clip-path="url(#circle-clip)"></g>
+  </svg>
+
+  <!-- 控制面板 -->
+  <div class="controls">
+    <label>
+      對稱軸數：<span id="segments-val">12</span>
+      <input type="range" id="segments" min="6" max="24" step="2" value="12">
+    </label>
+    <label>
+      旋轉速度：
+      <input type="range" id="speed" min="0" max="5" step="0.5" value="1.5">
+    </label>
+    <button id="randomize">隨機換色與形狀</button>
+  </div>
+
+  <script>
+    const svgNS = "http://www.w3.org/2000/svg";
+    const baseSlice = document.getElementById("base-slice");
+    const mirrorContainer = document.getElementById("mirror-container");
+    const svg = document.getElementById("kaleidoscope");
+
+    const segmentsInput = document.getElementById("segments");
+    const segmentsVal = document.getElementById("segments-val");
+    const speedInput = document.getElementById("speed");
+    const randomBtn = document.getElementById("randomize");
+
+    let numSegments = 12; // 鏡像切片數量
+    let time = 0;
+    let mouseOffset = { x: 0, y: 0 };
+    let hueOffset = 0;
+    const shapes = [];
+    const SHAPE_COUNT = 14; // 單一切片內的向量元素數量
+
+    // 1. 初始化單一切片內的向量元素（圓形、多邊形、貝茲曲線等）
+    function initShapes() {
+      baseSlice.innerHTML = "";
+      shapes.length = 0;
+
+      for (let i = 0; i < SHAPE_COUNT; i++) {
+        const isPolygon = i % 2 === 0;
+        const el = document.createElementNS(svgNS, isPolygon ? "polygon" : "circle");
+        
+        // 隨機設定初始屬性與運動參數
+        const shapeData = {
+          el,
+          isPolygon,
+          baseDist: 40 + (i / SHAPE_COUNT) * 380, // 距離中心的基準半徑
+          orbitRadius: 20 + Math.random() * 50,    // 自身繞行半徑
+          freqX: 0.5 + Math.random() * 1.5,       // X軸波動頻率
+          freqY: 0.5 + Math.random() * 1.5,       // Y軸波動頻率
+          phase: Math.random() * Math.PI * 2,     // 相位差
+          size: 12 + Math.random() * 35,          // 圖形大小
+          hue: (i * 28 + hueOffset) % 360,        // 色相
+          strokeOnly: i % 3 === 0                 // 部分採用空心線條增加層次
+        };
+
+        el.setAttribute("fill", shapeData.strokeOnly ? "none" : `hsla(${shapeData.hue}, 85%, 60%, 0.55)`);
+        el.setAttribute("stroke", `hsla(${(shapeData.hue + 40) % 360}, 95%, 70%, 0.85)`);
+        el.setAttribute("stroke-width", shapeData.strokeOnly ? "2.5" : "1.2");
+        // 使用 mix-blend-mode 讓重疊處產生發光混合質感
+        el.style.mixBlendMode = "screen";
+
+        baseSlice.appendChild(el);
+        shapes.push(shapeData);
+      }
+    }
+
+    // 2. 建立萬花筒的鏡像對稱結構 (<use> 標籤引用 #base-slice)
+    function buildMirrors() {
+      mirrorContainer.innerHTML = "";
+      const angleStep = 360 / numSegments;
+
+      for (let i = 0; i < numSegments; i++) {
+        const useEl = document.createElementNS(svgNS, "use");
+        useEl.setAttribute("href", "#base-slice");
+        
+        // 偶數片正常旋轉，奇數片加上 scale(1, -1) 做垂直鏡像翻轉，形成真正的萬花筒對稱
+        const angle = i * angleStep;
+        const transform = i % 2 === 0 
+          ? `rotate(${angle})` 
+          : `rotate(${angle}) scale(1, -1)`;
+          
+        useEl.setAttribute("transform", transform);
+        mirrorContainer.appendChild(useEl);
+      }
+    }
+
+    // 3. 動畫主迴圈：透過三角函數更新基礎切片內的座標
+    function animate() {
+      const speed = parseFloat(speedInput.value) * 0.015;
+      time += speed;
+
+      shapes.forEach((s, idx) => {
+        // 結合李薩如曲線公式與滑鼠偏移計算位置
+        const x = s.baseDist + Math.sin(time * s.freqX + s.phase) * s.orbitRadius + mouseOffset.x * (idx * 0.08);
+        const y = Math.cos(time * s.freqY + s.phase) * s.orbitRadius + mouseOffset.y * (idx * 0.08);
+        const dynamicSize = s.size * (0.7 + 0.4 * Math.sin(time * 2 + s.phase));
+
+        if (s.isPolygon) {
+          // 計算旋轉三角形的三個頂點座標
+          const rot = time * (idx % 2 === 0 ? 1.5 : -1.5);
+          const pts = [];
+          for (let p = 0; p < 3; p++) {
+            const a = rot + (p * Math.PI * 2) / 3;
+            const px = x + Math.cos(a) * dynamicSize;
+            const py = y + Math.sin(a) * dynamicSize;
+            pts.push(`${px.toFixed(1)},${py.toFixed(1)}`);
+          }
+          s.el.setAttribute("points", pts.join(" "));
+        } else {
+          s.el.setAttribute("cx", x.toFixed(1));
+          s.el.setAttribute("cy", y.toFixed(1));
+          s.el.setAttribute("r", Math.max(2, dynamicSize * 0.6).toFixed(1));
+        }
+
+        // 顏色隨時間緩慢流動
+        const currentHue = (s.hue + time * 25) % 360;
+        if (!s.strokeOnly) {
+          s.el.setAttribute("fill", `hsla(${currentHue}, 85%, 60%, 0.5)`);
+        }
+        s.el.setAttribute("stroke", `hsla(${(currentHue + 45) % 360}, 95%, 72%, 0.85)`);
+      });
+
+      // 讓整個萬花筒容器緩慢公轉
+      mirrorContainer.setAttribute("transform", `rotate(${(time * 12) % 360})`);
+
+      requestAnimationFrame(animate);
+    }
+
+    // 滑鼠移動互動：影響內部幾何圖形的偏移量
+    svg.addEventListener("mousemove", (e) => {
+      const rect = svg.getBoundingClientRect();
+      const normX = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+      const normY = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+      mouseOffset.x = normX * 120;
+      mouseOffset.y = normY * 120;
+    });
+
+    // 控制項事件監聽
+    segmentsInput.addEventListener("input", (e) => {
+      numSegments = parseInt(e.target.value, 10);
+      segmentsVal.textContent = numSegments;
+      buildMirrors();
+    });
+
+    randomBtn.addEventListener("click", () => {
+      hueOffset = Math.random() * 360;
+      initShapes();
+    });
+
+    // 啟動程式
+    initShapes();
+    buildMirrors();
+    animate();
+  </script>
+</body>
+</html>
